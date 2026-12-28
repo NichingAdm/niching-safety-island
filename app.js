@@ -2,7 +2,8 @@
 const $=s=>document.querySelector(s),app=$('#app'), icons=['⚡','🚒','✚','🏠','🚪','🛠'],totalScenes=[8,9,6,4,3,3];
 const prefix='nichingSafetyGitHubV9:',sessionKey=prefix+'active';
 let data,account=null,state,screen='home',dirty=false,saving=false,revision=0,saveTimer,lastTick=Date.now(),demoTimer,noticeTimer,net=true;
-function empty(){return {modules:totalScenes.map(()=>({answers:{},done:false,page:0,phase:'lesson'})),last:0,seconds:0,started:null,finished:null,certificate:null,updated:null}}
+function generationOf(s){return Number.isSafeInteger(s?.generation)&&s.generation>=0?s.generation:0}
+function empty(){return {generation:0,modules:totalScenes.map(()=>({answers:{},done:false,page:0,phase:'lesson'})),last:0,seconds:0,started:null,finished:null,certificate:null,updated:null}}
 state=empty();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const valid=id=>/^[a-z0-9][a-z0-9._@-]{0,79}$/i.test(id);
@@ -11,7 +12,7 @@ const count=(i)=>Object.keys(state.modules[i].answers).length;
 const countAll=()=>state.modules.reduce((n,x)=>n+Object.keys(x.answers).length,0);
 function readLocal(id){try{return JSON.parse(localStorage.getItem(prefix+id)||'null')}catch{return null}}
 function localSave(){if(!account)return;try{localStorage.setItem(prefix+account,JSON.stringify(state))}catch{}}
-function merge(remote,local){if(!remote)return local||empty();if(!local)return remote;let merged={...remote,last:local.last,seconds:Math.max(remote.seconds||0,local.seconds||0),started:remote.started||local.started};merged.modules=remote.modules.map((r,i)=>{let l=local.modules[i];if(!l)return r;return {answers:{...r.answers,...l.answers},done:r.done||l.done,page:l.page,phase:l.phase}});if((remote.updated||'')>(local.updated||'')){merged.last=remote.last;merged.modules=merged.modules.map((m,i)=>({...m,page:remote.modules[i].page,phase:remote.modules[i].phase}))}return merged}
+function merge(remote,local){if(!remote)return generationOf(local)>0?empty():local||empty();if(!local||generationOf(remote)!==generationOf(local))return remote;let merged={...remote,last:local.last,seconds:Math.max(remote.seconds||0,local.seconds||0),started:remote.started||local.started};merged.modules=remote.modules.map((r,i)=>{let l=local.modules[i];if(!l)return r;return {answers:{...r.answers,...l.answers},done:r.done||l.done,page:l.page,phase:l.phase}});if((remote.updated||'')>(local.updated||'')){merged.last=remote.last;merged.modules=merged.modules.map((m,i)=>({...m,page:remote.modules[i].page,phase:remote.modules[i].phase}))}return merged}
 const apiUrl=String(window.SAFETY_CONFIG?.appsScriptUrl||'').trim();
 const configured=/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(apiUrl);
 function apiError(code){const e=new Error(code);e.code=code;return e}
@@ -20,15 +21,18 @@ function verified(id){try{return localStorage.getItem(prefix+'approved:'+id)==='
 function markVerified(id){try{localStorage.setItem(prefix+'approved:'+id,'1')}catch{}}
 function forgetVerified(id){try{localStorage.removeItem(prefix+'approved:'+id)}catch{}}
 
+function applyHrReset(remote){clearTimeout(saveTimer);state=remote;dirty=false;revision++;net=true;lastTick=Date.now();localSave();if($('#recordDialog').open)$('#recordDialog').close();home();setSync('HR 已重置學習進度 · 請重新探索');toast('HR 已重置學習進度，請重新完成六大單元。')}
 function setSync(s){$('#syncStatus').textContent=s}
 function toast(msg){document.querySelector('.toast')?.remove();let d=document.createElement('div');d.className='toast';d.setAttribute('role','status');d.textContent=msg;document.body.append(d);clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>d.remove(),3500)}
 function tick(){let now=Date.now();if(account&&screen==='lesson'&&!document.hidden&&document.hasFocus()&&!$('#accountDialog').open)state.seconds+=(Math.min(30,(now-lastTick)/1000));lastTick=now}
 function changed(){if(!account)return;state.updated=new Date().toISOString();revision++;dirty=true;localSave();setSync('進度已暫存 · 可隨時儲存至雲端');clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveCloud(false),12000)}
-async function saveCloud(manual=false){if(!account)return false;tick();localSave();if(saving){if(manual)toast('正在儲存，請稍候。');return false}let id=account,ver=revision;saving=true;setSync('同步進度中…');try{let result=await requestProgress('save',id,state);if(!result.state)throw apiError('INVALID_RESPONSE');if(account!==id)return false;const current=state;const merged=merge(result.state,current);current.modules.forEach((m,i)=>{Object.assign(m.answers,merged.modules[i].answers);m.done=merged.modules[i].done});state.seconds=merged.seconds;state.started=merged.started;state.finished=result.state.finished;state.certificate=result.state.certificate;localSave();net=true;if(revision===ver)dirty=false;setSync(dirty?'進度已暫存 · 待同步':'✓ 雲端已儲存 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Taipei'}));if(manual)toast('已儲存，可使用相同帳號跨電腦續學。');updateHeader();return true}catch(err){net=false;if(err.code==='ACCOUNT_NOT_ALLOWED'){forgetVerified(id);setSync('帳號未列入員工名單，請聯絡HR');if(manual)toast('帳號已無法同步，請聯絡HR。')}else{setSync('未能同步雲端 · 已暫存本機，請稍後儲存');if(manual)toast('雲端儲存未成功，進度已留在本機。')}return false}finally{saving=false}}
+async function saveCloud(manual=false){if(!account)return false;tick();localSave();if(saving){if(manual)toast('正在儲存，請稍候。');return false}let id=account,ver=revision;saving=true;setSync('同步進度中…');try{let result=await requestProgress('save',id,state);if(!result.state)throw apiError('INVALID_RESPONSE');if(account!==id)return false;if(result.resetRequired||generationOf(result.state)!==generationOf(state)){applyHrReset(result.state);return false;}const current=state;const merged=merge(result.state,current);current.modules.forEach((m,i)=>{Object.assign(m.answers,merged.modules[i].answers);m.done=merged.modules[i].done});state.seconds=merged.seconds;state.started=merged.started;state.finished=result.state.finished;state.certificate=result.state.certificate;localSave();net=true;if(revision===ver)dirty=false;setSync(dirty?'進度已暫存 · 待同步':'✓ 雲端已儲存 '+new Date().toLocaleTimeString('zh-TW',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Taipei'}));if(manual)toast('已儲存，可使用相同帳號跨電腦續學。');updateHeader();return true}catch(err){net=false;if(err.code==='ACCOUNT_NOT_ALLOWED'){forgetVerified(id);setSync('帳號未列入員工名單，請聯絡HR');if(manual)toast('帳號已無法同步，請聯絡HR。')}else{setSync('未能同步雲端 · 已暫存本機，請稍後儲存');if(manual)toast('雲端儲存未成功，進度已留在本機。')}return false}finally{saving=false}}
 function onExit(){if(!account||!dirty)return;tick();localSave();if(!configured)return;try{navigator.sendBeacon(apiUrl,new Blob([JSON.stringify({action:'save',account,state})],{type:'text/plain;charset=UTF-8'}))}catch{}}
 window.addEventListener('beforeunload',e=>{if(account&&dirty){e.preventDefault();e.returnValue=''}});
 window.addEventListener('pagehide',onExit);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){onExit()}})
+document.addEventListener('visibilitychange',()=>{if(document.hidden){onExit()}else checkHrReset()});
+let resetChecking=false;async function checkHrReset(){if(!account||resetChecking||saving)return;const id=account;resetChecking=true;try{const r=await requestProgress('load',id);if(account===id&&r.state&&generationOf(r.state)!==generationOf(state))applyHrReset(r.state)}catch{}finally{resetChecking=false}}
+setInterval(()=>{if(!document.hidden)checkHrReset()},60000);
 setInterval(()=>{tick();localSave()},10000);
 function updateHeader(){$('#headerProgress').textContent=totalDone()+' / 6 站完成';$('#accountLabel').textContent=account||'學習帳號';$('#accountBtn').title=account?'目前帳號：'+account+'；點選切換':'輸入學習帳號';$('#recordBtn').disabled=!account;$('#saveBtn').disabled=!account}
 function stopDemo(){clearInterval(demoTimer);demoTimer=null}
@@ -64,9 +68,9 @@ function openAccount(){tick();localSave();$('#accountTitle').textContent=account
 dlg.addEventListener('cancel',e=>{if(!account)e.preventDefault()});$('#cancelAccount').onclick=()=>dlg.close();
 async function signIn(id){
   if(!configured){setSync('尚未設定 Google Sheets 串接');if(!dlg.open)openAccount();$('#accountError').textContent='尚未設定學習進度服務，請聯絡課程管理員。';return;}
-  let old=account;if(old&&dirty)await saveCloud(false);let local=readLocal(id),remoteMissing=false,next,connected=false;
+  let old=account;if(old&&dirty)await saveCloud(false);let local=readLocal(id),remoteMissing=false,next,connected=false,wasReset=false;
   setSync('載入帳號進度…');
-  try{const r=await requestProgress('load',id);remoteMissing=!r.state;next=merge(r.state,local);if(r.state){next.finished=r.state.finished;next.certificate=r.state.certificate}connected=true;markVerified(id)}
+  try{const r=await requestProgress('load',id);remoteMissing=!r.state;wasReset=!!(r.state&&local&&generationOf(r.state)!==generationOf(local));next=merge(r.state,local);if(r.state){next.finished=r.state.finished;next.certificate=r.state.certificate}connected=true;markVerified(id)}
   catch(err){
     if(err.code==='ACCOUNT_NOT_ALLOWED'||err.code==='INVALID_ACCOUNT'){forgetVerified(id);setSync('帳號未列入員工名單');if(!dlg.open)openAccount();$('#accountError').textContent='此帳號未列入訓練名單，請確認輸入或聯絡HR。';return;}
     if(!local||!verified(id)){setSync('學習進度服務尚未連線');if(!dlg.open)openAccount();$('#accountError').textContent='無法連線確認帳號。請確認網路後重試或聯絡HR。';return;}
@@ -74,7 +78,7 @@ async function signIn(id){
   }
   account=id;state=next;revision=0;dirty=false;net=connected;setSync(connected?(remoteMissing?'尚未儲存 · 開始探索':'✓ 已載入雲端進度'):'無法載入雲端 · 僅使用本機進度');
   try{localStorage.setItem(sessionKey,id);sessionStorage.setItem(sessionKey,id)}catch{}lastTick=Date.now();localSave();home();
-  if(local&&(remoteMissing||!net||!state.updated||JSON.stringify(local)!==JSON.stringify(state))){changed();saveCloud(false)}if(dlg.open)dlg.close()
+  if(wasReset){setSync('HR 已重置學習進度 · 請重新探索');toast('HR 已重置學習進度，請重新完成六大單元。')}else if(local&&(remoteMissing||!net||!state.updated||JSON.stringify(local)!==JSON.stringify(state))){changed();saveCloud(false)}if(dlg.open)dlg.close()
 }
 $('#accountForm').addEventListener('submit',async e=>{e.preventDefault();let id=input.value.trim().toLowerCase();if(!valid(id)){$('#accountError').textContent='請輸入英文字母或數字開頭的帳號，可含 . _ @ -。';return}let b=e.target.querySelector('button[type=submit]');b.disabled=true;b.textContent='載入進度…';try{await signIn(id)}finally{b.disabled=false;b.textContent='進入安全島'}})
 $('#homeBtn').onclick=home;$('#accountBtn').onclick=openAccount;$('#recordBtn').onclick=record;$('#saveBtn').onclick=()=>saveCloud(true);$('#recordSave').onclick=()=>saveCloud(true);$('#closeRecord').onclick=()=>$('#recordDialog').close();$('#downloadRecord').onclick=()=>{tick();const rows=['員工帳號,單元,挑戰完成數,狀態,證書編號',...data.modules.map((m,i)=>[account,m.title,count(i),state.modules[i].done?'完成':'未完成',state.certificate||''].join(','))];download(new Blob(['\ufeff'+rows.join('\n')],{type:'text/csv;charset=utf-8'}),'利機安全島_'+account+'_紀錄.csv')};
